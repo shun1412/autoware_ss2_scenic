@@ -1,0 +1,120 @@
+// Copyright 2025 Shun Lab. All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include <scenic_interpreter/scenic_v2x_object_merger_node.hpp>
+
+#include <cstdint>
+#include <functional>
+
+namespace scenic_interpreter {
+
+ScenicV2xObjectMergerNode::ScenicV2xObjectMergerNode(
+    const rclcpp::NodeOptions &options)
+    : rclcpp::Node("scenic_v2x_object_merger_node", options) {
+  v2x_mode_name_ = declare_parameter("scenic_dynamic_map_v2x_mode",
+                                     std::string("observe_only"));
+  v2x_mode_ = parseMode(v2x_mode_name_);
+  external_object_stale_ms_ =
+      declare_parameter("scenic_dynamic_map_external_object_stale_ms", 100);
+
+  if (external_object_stale_ms_ < 0) {
+    RCLCPP_WARN(get_logger(),
+                "scenic_dynamic_map_external_object_stale_ms must be "
+                "non-negative. Falling back to 100 ms.");
+    external_object_stale_ms_ = 100;
+  }
+
+  sub_internal_ =
+      create_subscription<autoware_perception_msgs::msg::PredictedObjects>(
+          "/perception/object_recognition/objects", rclcpp::QoS(10),
+          std::bind(&ScenicV2xObjectMergerNode::onInternalObjects, this,
+                    std::placeholders::_1));
+  sub_external_ =
+      create_subscription<autoware_perception_msgs::msg::PredictedObjects>(
+          "/external/v2x/objects", rclcpp::QoS(10),
+          std::bind(&ScenicV2xObjectMergerNode::onExternalObjects, this,
+                    std::placeholders::_1));
+  pub_fused_ =
+      create_publisher<autoware_perception_msgs::msg::PredictedObjects>(
+          "/perception/object_recognition/objects_fused", rclcpp::QoS(10));
+
+  RCLCPP_INFO(get_logger(),
+              "Configured scenic_v2x_object_merger_node: v2x_mode=%s, "
+              "external_object_stale_ms=%d",
+              v2x_mode_name_.c_str(), external_object_stale_ms_);
+}
+
+void ScenicV2xObjectMergerNode::onInternalObjects(
+    const autoware_perception_msgs::msg::PredictedObjects::SharedPtr msg) {
+  if (v2x_mode_ != V2xMode::kOn) {
+    pub_fused_->publish(*msg);
+    return;
+  }
+
+  auto fused = *msg;
+  const auto now = this->now();
+
+  autoware_perception_msgs::msg::PredictedObjects external_snapshot;
+  bool has_fresh_external = false;
+
+  {
+    std::lock_guard<std::mutex> lock(cache_mutex_);
+    if (external_received_time_.has_value()) {
+      const auto age_ms = (now - *external_received_time_).nanoseconds() / 1'000'000;
+      if (age_ms <= external_object_stale_ms_) {
+        external_snapshot = external_cache_;
+        has_fresh_external = true;
+      } else {
+        external_cache_.objects.clear();
+        external_received_time_.reset();
+      }
+    }
+  }
+
+  if (has_fresh_external) {
+    fused.objects.reserve(fused.objects.size() + external_snapshot.objects.size());
+    for (const auto &external_object : external_snapshot.objects) {
+      fused.objects.push_back(external_object);
+    }
+  }
+
+  pub_fused_->publish(fused);
+}
+
+void ScenicV2xObjectMergerNode::onExternalObjects(
+    const autoware_perception_msgs::msg::PredictedObjects::SharedPtr msg) {
+  std::lock_guard<std::mutex> lock(cache_mutex_);
+  external_cache_ = *msg;
+  external_received_time_ = this->now();
+}
+
+auto ScenicV2xObjectMergerNode::parseMode(const std::string &mode) const
+    -> V2xMode {
+  if (mode == "off") {
+    return V2xMode::kOff;
+  }
+  if (mode == "observe_only") {
+    return V2xMode::kObserveOnly;
+  }
+  if (mode == "on") {
+    return V2xMode::kOn;
+  }
+
+  RCLCPP_WARN(get_logger(),
+              "Unknown scenic_dynamic_map_v2x_mode '%s'. Treating it as off.",
+              mode.c_str());
+  return V2xMode::kOff;
+}
+
+} // namespace scenic_interpreter

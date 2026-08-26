@@ -1,0 +1,333 @@
+syntax = "proto3";
+package scenic_api_schema;
+
+// ============================================================
+// Common Types
+// ============================================================
+
+message Result {
+    bool success = 1;
+    string description = 2;
+}
+
+message Vector3 {
+    double x = 1;
+    double y = 2;
+    double z = 3;
+}
+
+message Quaternion {
+    double x = 1;
+    double y = 2;
+    double z = 3;
+    double w = 4;
+}
+
+message Pose {
+    Vector3 position = 1;
+    Quaternion orientation = 2;
+}
+
+message Twist {
+    Vector3 linear = 1;
+    Vector3 angular = 2;
+}
+
+// ============================================================
+// Entity Types
+// ============================================================
+
+enum EntityType {
+    ENTITY_TYPE_UNSPECIFIED = 0;
+    ENTITY_TYPE_EGO = 1;
+    ENTITY_TYPE_VEHICLE = 2;
+    ENTITY_TYPE_PEDESTRIAN = 3;
+}
+
+message VehicleParameters {
+    string name = 1;           // Required
+    string asset_key = 2;      // Required (e.g., "lexus_rx450h", "taxi")
+    double length = 3;         // Optional (default from asset)
+    double width = 4;          // Optional
+    double height = 5;         // Optional
+}
+
+message PedestrianParameters {
+    string name = 1;           // Required
+    string asset_key = 2;      // Required (e.g., "human_male_1")
+    double height = 3;         // Optional
+    double radius = 4;         // Optional
+}
+
+message BoundingBox {
+    double length = 1;
+    double width = 2;
+    double height = 3;
+}
+
+message EntityState {
+    string name = 1;
+    EntityType type = 2;
+    Pose pose = 3;
+    Twist twist = 4;
+    string autoware_state = 5; // Egoのみ有効 (e.g., "DRIVING", "ARRIVED_GOAL")
+    Vector3 acceleration = 6;
+    BoundingBox bounding_box = 7;
+    int64 lanelet_id = 8;
+    bool on_lane = 9;
+    double route_progress = 10;
+}
+
+// ============================================================
+// NPC Actions
+// ============================================================
+
+message NPCAction {
+    string entity_name = 1;
+    oneof action {
+        SetPoseAction set_pose = 10;
+        SetVelocityAction set_velocity = 11;
+        SetAccelerationAction set_acceleration = 12;
+        FollowLaneAction follow_lane = 13;
+        FollowTrajectoryAction follow_trajectory = 14;
+        RequestLaneChangeAction lane_change = 15;
+        // Vehicle off-lane movement actions
+        DriveToPositionAction drive_to_position = 17;
+        DriveStraightAction drive_straight = 18;
+    }
+}
+
+message SetPoseAction {
+    Pose pose = 1;
+}
+
+message SetVelocityAction {
+    double linear_velocity = 1;  // m/s
+}
+
+message SetAccelerationAction {
+    double linear_acceleration = 1;  // m/s^2
+}
+
+message FollowLaneAction {
+    double target_speed = 1;
+    repeated int64 lanelet_ids = 2;  // Optional: route
+}
+
+message FollowTrajectoryAction {
+    repeated Pose waypoints = 1;
+    repeated double times = 2;  // Optional: arrival times
+}
+
+message RequestLaneChangeAction {
+    oneof target {
+        int64 lanelet_id = 1;
+        string direction = 2;  // "left" or "right"
+    }
+}
+
+// Vehicle off-lane movement actions
+message DriveToPositionAction {
+    Vector3 target_position = 1;  // Target (x, y, z) coordinates
+    double speed = 2;             // Driving speed in m/s
+    double heading = 3;           // Target heading in radians
+}
+
+message DriveStraightAction {
+    double speed = 1;             // Driving speed in m/s
+    double duration = 2;          // Optional: duration in seconds (0 = indefinite)
+}
+
+// ============================================================
+// Traffic Lights
+// ============================================================
+
+enum TrafficLightColor {
+    TRAFFIC_LIGHT_COLOR_UNSPECIFIED = 0;
+    TRAFFIC_LIGHT_COLOR_GREEN = 1;
+    TRAFFIC_LIGHT_COLOR_YELLOW = 2;
+    TRAFFIC_LIGHT_COLOR_RED = 3;
+}
+
+message TrafficLightState {
+    int64 lanelet_id = 1;
+    TrafficLightColor color = 2;
+    string state_string = 3;  // Optional: detailed state
+}
+
+// ============================================================
+// Request / Response Messages
+// ============================================================
+
+message ScenicRequest {
+    oneof request {
+        InitializeRequest initialize = 1;
+        SpawnEgoRequest spawn_ego = 2;
+        SpawnNPCVehicleRequest spawn_npc_vehicle = 3;
+        SpawnPedestrianRequest spawn_pedestrian = 4;
+        StartSimulationRequest start_simulation = 5;
+        UpdateNPCStatesRequest update_npc_states = 6;
+        UpdateTrafficLightsRequest update_traffic_lights = 7;
+        GetTrafficLightsRequest get_traffic_lights = 8;
+        TerminateRequest terminate = 9;
+        ServerStatusRequest server_status = 10;
+        DespawnEntityRequest despawn_entity = 11;
+    }
+}
+
+message ScenicResponse {
+    oneof response {
+        InitializeResponse initialize = 1;
+        SpawnEgoResponse spawn_ego = 2;
+        SpawnNPCVehicleResponse spawn_npc_vehicle = 3;
+        SpawnPedestrianResponse spawn_pedestrian = 4;
+        StartSimulationResponse start_simulation = 5;
+        UpdateNPCStatesResponse update_npc_states = 6;
+        UpdateTrafficLightsResponse update_traffic_lights = 7;
+        GetTrafficLightsResponse get_traffic_lights = 8;
+        TerminateResponse terminate = 9;
+        ServerStatusResponse server_status = 10;
+        DespawnEntityResponse despawn_entity = 11;
+    }
+}
+
+// --- Initialize ---
+message InitializeRequest {
+    double step_time = 1;      // Required: e.g., 0.02
+    string map_path = 2;       // Required: Lanelet2 map path
+}
+
+message InitializeResponse {
+    Result result = 1;
+    string api_schema_version = 2;
+}
+
+message ServerStatusRequest {
+}
+
+message ServerStatusResponse {
+    Result result = 1;
+    bool bridge_ready = 2;
+    bool api_initialized = 3;
+    bool run_active = 4;
+    string api_schema_version = 5;
+}
+
+// --- Spawn Ego ---
+message SpawnEgoRequest {
+    VehicleParameters parameters = 1;  // Required
+    Pose initial_pose = 2;             // Required
+    double initial_speed = 3;          // Optional (default: 0.0)
+    Pose goal_pose = 4;                // Required
+}
+
+message SpawnEgoResponse {
+    Result result = 1;
+    string entity_name = 2;
+}
+
+// --- Spawn NPC Vehicle ---
+message SpawnNPCVehicleRequest {
+    VehicleParameters parameters = 1;
+    Pose initial_pose = 2;
+    double initial_speed = 3;
+}
+
+message SpawnNPCVehicleResponse {
+    Result result = 1;
+    string entity_name = 2;
+}
+
+// --- Spawn Pedestrian ---
+message SpawnPedestrianRequest {
+    PedestrianParameters parameters = 1;
+    Pose initial_pose = 2;
+    double initial_speed = 3;
+}
+
+message SpawnPedestrianResponse {
+    Result result = 1;
+    string entity_name = 2;
+}
+
+// --- Start Simulation ---
+message StartSimulationRequest {
+    // No parameters required
+}
+
+message StartSimulationResponse {
+    Result result = 1;
+}
+
+enum SimulationEventType {
+    SIM_EVENT_UNSPECIFIED = 0;
+    SIM_EVENT_COLLISION = 1;
+    SIM_EVENT_NEAR_MISS = 2;
+    SIM_EVENT_INTERNAL_ERROR = 3;
+    SIM_EVENT_ENTITY_SPAWNED = 4;
+    SIM_EVENT_ENTITY_DESPAWNED = 5;
+}
+
+message SimulationEvent {
+    SimulationEventType type = 1;
+    double simulation_time = 2;
+    string primary_entity = 3;
+    string secondary_entity = 4;
+    double distance = 5;
+    int64 lanelet_id = 6;
+    string description = 7;
+}
+
+// --- Update NPC States ---
+message UpdateNPCStatesRequest {
+    repeated NPCAction actions = 1;
+}
+
+message UpdateNPCStatesResponse {
+    Result result = 1;
+    double simulation_time = 2;
+    double scenario_time = 3;
+    bool is_running = 4;
+    repeated EntityState entity_states = 5;
+    repeated TrafficLightState traffic_light_states = 6;
+    repeated SimulationEvent simulation_events = 7;
+}
+
+// --- Update Traffic Lights ---
+message UpdateTrafficLightsRequest {
+    repeated TrafficLightState traffic_light_states = 1;
+}
+
+message UpdateTrafficLightsResponse {
+    Result result = 1;
+}
+
+// --- Get Traffic Lights ---
+message GetTrafficLightsRequest {
+    repeated int64 lanelet_ids = 1;
+}
+
+message GetTrafficLightsResponse {
+    Result result = 1;
+    repeated TrafficLightState traffic_light_states = 2;
+}
+
+// --- Despawn Entity ---
+message DespawnEntityRequest {
+    string entity_name = 1;
+    string reason = 2;
+}
+
+message DespawnEntityResponse {
+    Result result = 1;
+    bool entity_existed = 2;
+}
+
+// --- Terminate ---
+message TerminateRequest {
+    string reason = 1;
+}
+
+message TerminateResponse {
+    Result result = 1;
+}

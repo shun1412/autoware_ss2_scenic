@@ -1,0 +1,11 @@
+#ifndef SCENIC_INTERPRETER__SCENIC_API_SCHEMA_VERSION_HPP_
+#define SCENIC_INTERPRETER__SCENIC_API_SCHEMA_VERSION_HPP_
+
+namespace scenic_interpreter
+{
+
+inline constexpr char kScenicApiSchemaVersion[] = "@SCENIC_API_SCHEMA_VERSION@";
+
+}  // namespace scenic_interpreter
+
+#endif  // SCENIC_INTERPRETER__SCENIC_API_SCHEMA_VERSION_HPP_
